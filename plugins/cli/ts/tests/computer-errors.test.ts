@@ -585,12 +585,11 @@ macOnly("SIGTERM and SIGINT sent to the wrapper alone reach the driver", async (
   }
 });
 
-macOnly("a stdout nobody reads doesn't stop the wrapper from relaying a signal", async () => {
+test("a stdout nobody reads doesn't stop the wrapper from relaying a signal", async () => {
   const { result, ms } = await wrapped("exec head -c 8000000 /dev/zero\n", "SIGTERM", "blocked");
-  assert.equal(result.signal, "SIGTERM");
-  assert.equal(result.status, 143);
+  assert.deepEqual(result, { status: 143, signal: "SIGTERM", stdoutClosed: false });
   assert.ok(ms < 10_000, `took ${ms} ms`);
-});
+}, PROCESS_TEST_MS);
 
 const BIG = 128 * 1024;
 
@@ -674,10 +673,10 @@ macOnly("Ctrl-C while a long argument error is still being written stops at once
   assert.ok(!fs.existsSync(path.join(b.root, "opened")));
 });
 
-macOnly("a signal with stdout blocked still reports the closed reader as stdout_closed", async () => {
+test("a signal with stdout blocked still reports the closed reader as stdout_closed", async () => {
   const { result } = await wrapped("printf x\nexec sleep 30\n", "SIGTERM", "closeOnExit");
   assert.deepEqual(result, { status: 143, signal: "SIGTERM", stdoutClosed: true });
-});
+}, PROCESS_TEST_MS);
 
 macOnly("guidance into a stderr nobody drains still stops on a signal", async () => {
   const startFailed = box({ open: "fails" });
