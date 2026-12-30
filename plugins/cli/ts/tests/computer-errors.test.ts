@@ -500,7 +500,7 @@ macOnly("tool output on stdout that reads like a diagnostic never picks the code
 
 const PROBE = path.join(import.meta.dir, "supervise-probe.ts");
 
-type Wrapped = { result: { status: number; signal: string | null; stdoutClosed: boolean }; ms: number };
+type Wrapped = { status: number; signal: string | null; stdoutClosed: boolean };
 
 function probeFiles(script: string): { root: string; ready: string; result: string; file: string } {
   counter += 1;
@@ -553,8 +553,7 @@ function blockedProbe(files: ReturnType<typeof probeFiles>, closeOnExit: boolean
   try {
     out = fs.openSync(fifo, "w");
     fillFifo(fifo);
-    const args = [PROBE, files.file, files.result, files.ready];
-    if (closeOnExit) args.push("3");
+    const args = [PROBE, files.file, files.result, files.ready, closeOnExit ? "close" : "hold"];
     return spawn(process.execPath, args, { stdio: ["ignore", out, "inherit", reader] });
   } finally {
     if (out !== undefined) fs.closeSync(out);
@@ -570,25 +569,24 @@ async function wrapped(script: string, signal: NodeJS.Signals, stdout: "read" | 
   wrapper.stdout?.resume();
   const exited = new Promise<void>((resolve) => wrapper.on("exit", () => resolve()));
   await waitForReady(files.ready, wrapper, files.result);
-  const sent = performance.now();
   process.kill(wrapper.pid as number, signal);
   const stopped = await Promise.race([exited.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 5000))]);
   if (!stopped) wrapper.kill("SIGKILL");
   assert.ok(stopped, `the wrapper didn't exit after ${signal}`);
-  return { result: JSON.parse(fs.readFileSync(files.result, "utf8")), ms: performance.now() - sent };
+  assert.equal(wrapper.exitCode, 0);
+  return JSON.parse(fs.readFileSync(files.result, "utf8"));
 }
 
 macOnly("SIGTERM and SIGINT sent to the wrapper alone reach the driver", async () => {
   for (const [signal, status] of [["SIGTERM", 143], ["SIGINT", 130]] as const) {
-    const { result } = await wrapped("printf x\nexec sleep 30\n", signal, "read");
+    const result = await wrapped("printf x\nexec sleep 30\n", signal, "read");
     assert.deepEqual(result, { status, signal, stdoutClosed: false });
   }
 });
 
 test("a stdout nobody reads doesn't stop the wrapper from relaying a signal", async () => {
-  const { result, ms } = await wrapped("exec head -c 8000000 /dev/zero\n", "SIGTERM", "blocked");
+  const result = await wrapped("exec head -c 8000000 /dev/zero\n", "SIGTERM", "blocked");
   assert.deepEqual(result, { status: 143, signal: "SIGTERM", stdoutClosed: false });
-  assert.ok(ms < 10_000, `took ${ms} ms`);
 }, PROCESS_TEST_MS);
 
 const BIG = 128 * 1024;
@@ -674,7 +672,7 @@ macOnly("Ctrl-C while a long argument error is still being written stops at once
 });
 
 test("a signal with stdout blocked still reports the closed reader as stdout_closed", async () => {
-  const { result } = await wrapped("printf x\nexec sleep 30\n", "SIGTERM", "closeOnExit");
+  const result = await wrapped("printf x\nexec sleep 30\n", "SIGTERM", "closeOnExit");
   assert.deepEqual(result, { status: 143, signal: "SIGTERM", stdoutClosed: true });
 }, PROCESS_TEST_MS);
 
