@@ -140,11 +140,6 @@ function listenOnceOpened(b: Box): void {
   timers.push(timer);
 }
 
-function fifoReader(fifo: string): ReturnType<typeof spawn> {
-  execFileSync("/usr/bin/mkfifo", [fifo], { timeout: 20_000 });
-  return spawn("/bin/sh", ["-c", `exec sleep 30 < ${quoted(fifo)}`], { stdio: "ignore" });
-}
-
 async function run(b: Box, argv: string[], closedStdout = false, stuckStderr?: () => void): Promise<number> {
   const write = driverOutput.write;
   driverOutput.write = (fd, bytes, done) => {
@@ -639,10 +634,12 @@ macOnly("Ctrl-C while a long argument error is still being written stops at once
 macOnly("a signal with stdout blocked still reports the closed reader as stdout_closed", async () => {
   const files = probeFiles("head -c 65536 /dev/zero\ntouch READY\nexec sleep 30\n");
   const fifo = path.join(files.root, "out.fifo");
-  const reader = fifoReader(fifo);
+  execFileSync("/usr/bin/mkfifo", [fifo], { timeout: 20_000 });
+  const reader = fs.openSync(fifo, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
   const out = fs.openSync(fifo, "w");
-  const wrapper = spawn(process.execPath, [PROBE, files.file, files.result], { stdio: ["ignore", out, "inherit"] });
+  const wrapper = spawn(process.execPath, [PROBE, files.file, files.result, "3"], { stdio: ["ignore", out, "inherit", reader] });
   fs.closeSync(out);
+  fs.closeSync(reader);
   const exited = new Promise<void>((resolve) => wrapper.on("exit", () => resolve()));
   const deadline = performance.now() + 20_000;
   while (!fs.existsSync(files.ready)) {
@@ -651,8 +648,6 @@ macOnly("a signal with stdout blocked still reports the closed reader as stdout_
   }
   await new Promise((resolve) => setTimeout(resolve, 200));
   process.kill(wrapper.pid as number, "SIGTERM");
-  await new Promise((resolve) => setTimeout(resolve, 90));
-  reader.kill("SIGKILL");
   await exited;
   assert.deepEqual(JSON.parse(fs.readFileSync(files.result, "utf8")), { status: 143, signal: "SIGTERM", stdoutClosed: true });
 });
