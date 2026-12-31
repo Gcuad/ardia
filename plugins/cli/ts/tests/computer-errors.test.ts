@@ -585,7 +585,7 @@ macOnly("SIGTERM and SIGINT sent to the wrapper alone reach the driver", async (
 });
 
 test("a stdout nobody reads doesn't stop the wrapper from relaying a signal", async () => {
-  const result = await wrapped("exec head -c 8000000 /dev/zero\n", "SIGTERM", "blocked");
+  const result = await wrapped("head -c 8000000 /dev/zero\nexec sleep 30\n", "SIGTERM", "blocked");
   assert.deepEqual(result, { status: 143, signal: "SIGTERM", stdoutClosed: false });
 }, PROCESS_TEST_MS);
 
