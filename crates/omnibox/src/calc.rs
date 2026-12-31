@@ -325,19 +325,16 @@ fn factorial(n: f64) -> f64 {
 }
 
 fn without_thousands(expression: &str) -> String {
-    let chars: Vec<char> = expression.chars().collect();
     let mut out = String::with_capacity(expression.len());
-    for (i, &c) in chars.iter().enumerate() {
-        let separator = c == ','
-            && i > 0
-            && chars.get(i - 1).is_some_and(char::is_ascii_digit)
-            && chars
-                .get(i + 1..i + 4)
-                .is_some_and(|d| d.iter().all(char::is_ascii_digit))
-            && !chars.get(i + 4).is_some_and(char::is_ascii_digit);
-        if !separator {
-            out.push(c);
-        }
+    let mut rest = expression;
+    while let Some(c) = rest.chars().next() {
+        let (token, after) = rest.split_at(number_len(rest).max(c.len_utf8()));
+        out.push_str(token);
+        let whole = token.bytes().all(|b| b.is_ascii_digit());
+        rest = after
+            .strip_prefix(',')
+            .filter(|group| whole && group.bytes().take_while(u8::is_ascii_digit).count() == 3)
+            .unwrap_or(after);
     }
     out
 }
@@ -828,6 +825,44 @@ mod tests {
         assert_eq!(evaluate("1/0"), None);
         assert_eq!(evaluate("(((("), None);
         assert_eq!(calculate(&"1+".repeat(150)), None);
+    }
+
+    #[test]
+    fn only_a_comma_between_thousands_is_dropped() {
+        for text in [
+            "1.2,345 * 2",
+            "1.2,345 + 0",
+            "2 * 1.2,345",
+            "1,234.5,678 + 1",
+            "1.2,345,678 + 1",
+            ".5,000 * 2",
+            "1.2,345 km to m",
+            "log10(1.2,345)",
+            "1e0,002 * 2",
+            "1.5E+0,002 * 2",
+            "1.5e-1,000 + 1",
+            "1.2,345×2",
+            "1,5 + 1",
+            "1,2345 + 1",
+        ] {
+            assert_eq!(shown(text), None, "{text}");
+        }
+        for (text, expected) in [
+            ("1,234.5 * 2", "2469"),
+            ("1,234,567 + 1", "1234568"),
+            ("1,000 + 1.5", "1001.5"),
+            ("1.5+1,000", "1001.5"),
+            ("1,234.5 + 1,234.5", "2469"),
+            ("1,234.5 km to m", "1234500 m"),
+            ("1,000e2 + 1,000", "101000"),
+            ("1,000×2", "2000"),
+            ("e+1,000", "1002.71828183"),
+            ("2e + 1,000", "1005.43656366"),
+            ("max(1,000, 5)", "5"),
+            ("max(1.5,200)", "200"),
+        ] {
+            assert_eq!(shown(text).as_deref(), Some(expected), "{text}");
+        }
     }
 
     #[test]
